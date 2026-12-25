@@ -160,6 +160,25 @@ const MIGRATIONS = [
   (db) => {
     db.exec('ALTER TABLE recurring ADD COLUMN paused INTEGER NOT NULL DEFAULT 0');
   },
+  (db) => {
+    db.exec(`
+      -- Modifiche fatte qui e non ancora inviate agli altri dispositivi: funzione, dati e, per le ricorrenti, la scadenza di partenza.
+      CREATE TABLE sync_pending (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        args TEXT NOT NULL,
+        due TEXT NOT NULL
+      ) STRICT;
+      -- Modifiche che dopo uno scambio non sono state applicate (kept = 0) o sono state adattate (kept = 1): l'utente deve saperlo.
+      CREATE TABLE sync_notes (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        args TEXT NOT NULL,
+        kept INTEGER NOT NULL,
+        reason TEXT NOT NULL
+      ) STRICT;
+    `);
+  },
 ];
 
 const COLORS = ['#0aac23', '#257de0', '#d28e05', '#008a17', '#00a888', '#ec4647', '#6a4ce2', '#e24d8b',
@@ -201,19 +220,30 @@ function checkName(name) {
   return clean;
 }
 
+const SAME_NAME = 'Esiste già una voce con questo nome.';
+
 const checkNote = (note) => String(note ?? '').trim().slice(0, 200);
+
+/** Funzioni dell'archivio che le pagine possono chiamare, su computer e su iPhone. */
+export const DATA_API = [
+  'categories', 'saveCategory', 'archiveCategory', 'saveSubcategory', 'archiveSubcategory',
+  'accounts', 'saveAccount', 'archiveAccount', 'removeAccount', 'transfers', 'addTransfer', 'removeTransfer',
+  'saveBudget', 'recurring', 'saveRecurring', 'registerRecurring', 'skipRecurring', 'removeRecurring', 'goals', 'saveGoal', 'archiveGoal',
+  'group', 'lastOperation', 'undo',
+  'month', 'year', 'savings', 'history', 'recent', 'movement', 'add', 'update', 'remove', 'importContext', 'undoImport',
+];
 
 /** Traduce il vincolo UNIQUE in un messaggio comprensibile. */
 function unique(action) {
   try {
     return action();
   } catch (error) {
-    if (/UNIQUE constraint/.test(error.message)) throw new Error('Esiste già una voce con questo nome.');
+    if (/UNIQUE constraint/.test(error.message)) throw new Error(SAME_NAME);
     throw error;
   }
 }
 
-export function openDb(path, { keepCopy = true } = {}) {
+export function openDb(path, { keepCopy = true, now = Date.now } = {}) {
   const db = new DatabaseSync(path);
   try {
     migrate(db, path, keepCopy);
@@ -245,8 +275,12 @@ export function openDb(path, { keepCopy = true } = {}) {
     return [date, categoryId, subcategoryId, saving ? null : accountId, saving ? goalId : null, cents, checkNote(note)];
   }
 
+  function exists(table, id, message) {
+    if (!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)) throw new Error(message);
+  }
+
   const insertMovement = (movement) => db.prepare(`INSERT INTO movements
-    (date, category_id, subcategory_id, account_id, goal_id, cents, note) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(...checkMovement(movement));
+    (id, date, category_id, subcategory_id, account_id, goal_id, cents, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(newId(), ...checkMovement(movement));
 
   function updateMovement(id, movement) {
     const { changes } = db.prepare(`UPDATE movements
@@ -266,8 +300,8 @@ export function openDb(path, { keepCopy = true } = {}) {
   function insertTransfer({ date, fromId, toId, cents, note }) {
     if (!Number.isSafeInteger(cents) || cents <= 0) throw new Error('Importo non valido.');
     if (fromId === toId) throw new Error('Scegli due conti diversi.');
-    db.prepare('INSERT INTO transfers (date, from_id, to_id, cents, note) VALUES (?, ?, ?, ?, ?)')
-      .run(checkDate(date), fromId, toId, cents, checkNote(note));
+    db.prepare('INSERT INTO transfers (id, date, from_id, to_id, cents, note) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(newId(), checkDate(date), fromId, toId, cents, checkNote(note));
   }
 
   /** Più scritture insieme: o tutte o nessuna. Dentro un'altra transazione ne fa parte. */
@@ -289,19 +323,157 @@ export function openDb(path, { keepCopy = true } = {}) {
   // Tutti i dati dell'utente. Le impostazioni restano fuori: PIN, tema e cartelle non si annullano.
   const UNDO_TABLES = ['categories', 'subcategories', 'accounts', 'recurring', 'goals', 'imports', 'import_rules', 'receipts', 'movements', 'transfers'];
   let operations = 0;
-  /** Numero dell'ultima operazione che si può annullare, oppure null. */
+  /** Numero dell'ultima operazione che si può annullare, oppure null. A sincronizzazione attiva è anche il suo codice in sync_pending. */
   let lastOperation = null;
 
   /** Prima dell'operazione tiene una copia delle tabelle. Se fallisce non cambia niente, nemmeno la copia precedente. */
-  function undoable(action) {
+  function undoable(name, args, action) {
     if (db.isTransaction) return action(); // Fa parte di un'operazione più grande.
+    const operation = newOperation();
     const result = transaction(() => {
       for (const table of UNDO_TABLES) db.exec(`DROP TABLE IF EXISTS temp.undo_${table}; CREATE TEMP TABLE undo_${table} AS SELECT * FROM ${table}`);
-      return action();
+      const due = dueDates(name, args);
+      const done = action();
+      if (nextId !== null) db.prepare('INSERT INTO sync_pending VALUES (?, ?, ?, ?)').run(operation, name, JSON.stringify(args), due);
+      return done;
     });
-    lastOperation = operations += 1;
+    lastOperation = operations = operation;
     return result;
   }
+
+  /* ---------- Sincronizzazione ---------- */
+
+  // Ogni dispositivo tiene l'elenco delle modifiche non ancora inviate (sync_pending). Quando arriva un archivio più recente
+  // lo prende e ci rifà sopra le sue modifiche, nello stesso ordine. Lo scambio dei file è in sync.js.
+  // Le voci nuove hanno un codice nato dall'ora e non un numero progressivo: due dispositivi non danno lo stesso codice a voci diverse.
+
+  /** Codice della prossima voce nuova, oppure null se la sincronizzazione è spenta: allora sceglie SQLite. */
+  let nextId = null;
+  const newId = () => (nextId === null ? null : nextId++);
+
+  const syncSetting = (key) => archive.getSetting(`sync.${key}`);
+  const applied = () => JSON.parse(syncSetting('applied') ?? '{}');
+  const lastPending = () => db.prepare('SELECT max(id) AS id FROM sync_pending').get().id;
+
+  /** Sempre maggiore dei precedenti, anche se l'orologio torna indietro: l'ordine delle modifiche dipende da qui. */
+  function newOperation() {
+    const device = syncSetting('device');
+    if (!device) {
+      nextId = null;
+      return operations + 1;
+    }
+    nextId = Math.max(now() * 1000 + Math.floor(Math.random() * 1000), (nextId ?? 0) + 1, (lastPending() ?? 0) + 1, (applied()[device] ?? 0) + 1);
+    return nextId;
+  }
+
+  /** Scadenze delle voci ricorrenti che l'operazione registra, salta o modifica: se altrove sono già avanzate, rifarla le ripeterebbe. */
+  function dueDates(name, [first, second]) {
+    const ids = name === 'registerRecurring' || (name === 'saveRecurring' && first.id) ? [first.id] : name === 'skipRecurring' ? [first]
+      : name === 'group' && ['registerRecurring', 'skipRecurring'].includes(first) ? second : [];
+    return ids.map((id) => db.prepare('SELECT next_date AS next FROM recurring WHERE id = ?').get(id)?.next).join();
+  }
+
+  /** Rifà una modifica sui dati arrivati. Restituisce ciò che l'utente deve sapere, oppure null. */
+  function replay({ id, name, args: text, due }) {
+    const lost = new Set();
+    // Come eliminando un conto o un obiettivo da questo dispositivo: il movimento resta, senza.
+    const args = JSON.parse(text, (key, value) => {
+      const table = { accountId: 'accounts', goalId: 'goals' }[key];
+      if (!table || value === null || db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(value)) return value;
+      lost.add(key === 'accountId' ? 'Il conto non esiste più: la voce è rimasta senza conto.' : 'L\'obiettivo non esiste più: la voce è rimasta senza obiettivo.');
+      return null;
+    });
+    const [first] = args;
+    const wanted = first?.name;
+    for (let copy = 1; ; copy += 1) {
+      nextId = id;
+      db.exec('SAVEPOINT replay');
+      try {
+        if (dueDates(name, args) !== due) throw new Error('Questa voce ricorrente è già stata registrata, saltata o eliminata sull\'altro dispositivo.');
+        archive[name](...args);
+        db.exec('RELEASE replay');
+        return lost.size ? { kept: 1, reason: [...lost].join(' ') } : null;
+      } catch (error) {
+        db.exec('ROLLBACK TO replay; RELEASE replay');
+        // Lo stesso nome dato a due voci diverse: restano entrambe.
+        if (wanted && copy < 9 && error.message === SAME_NAME) {
+          first.name = `${checkName(wanted).slice(0, 36)} (${copy + 1})`;
+          lost.clear();
+          lost.add(`Il nome "${wanted}" esiste già: questa voce ora si chiama "${first.name}".`);
+          continue;
+        }
+        return { kept: 0, reason: /FOREIGN KEY constraint/.test(error.message) ? 'Usa una voce eliminata sull\'altro dispositivo.' : error.message };
+      }
+    }
+  }
+
+  const sync = {
+    /** Da qui in poi le modifiche si annotano. */
+    start: () => { if (!syncSetting('device')) archive.setSetting('sync.device', crypto.randomUUID()); },
+    state: () => ({
+      active: Boolean(syncSetting('device')),
+      rev: syncSetting('rev') ?? null,
+      /** Dopo un ripristino valgono i dati di qui, non quelli condivisi. */
+      restored: syncSetting('restored') === '1',
+      pending: db.prepare('SELECT count(*) AS n FROM sync_pending').get().n,
+      empty: ['movements', 'accounts', 'recurring', 'goals'].every((table) => !db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()),
+    }),
+    /** Tutti i dati da condividere, senza impostazioni né PIN. `last` è l'ultima modifica compresa. */
+    dump: () => {
+      const device = syncSetting('device');
+      const last = lastPending() ?? applied()[device] ?? 0;
+      lastOperation = null; // Annullare mentre si invia lascerebbe la modifica sugli altri dispositivi e non qui.
+      return {
+        last,
+        data: {
+          version: MIGRATIONS.length,
+          applied: { ...applied(), [device]: last },
+          tables: Object.fromEntries(UNDO_TABLES.map((table) => [table, db.prepare(`SELECT * FROM ${table}`).all()])),
+        },
+      };
+    },
+    /** Prende i dati condivisi e ci rifà sopra le modifiche di qui. O tutto o niente. */
+    load: ({ version, applied: done, tables }, rev) => {
+      // shortcut: un archivio di versione più vecchia entra con i valori predefiniti delle colonne nuove; se un aggiornamento cambierà dati esistenti, andrà convertito qui.
+      if (version > MIGRATIONS.length) throw new Error('L\'altro dispositivo ha una versione più recente di Ambrogio: aggiorna l\'app anche qui.');
+      transaction(() => {
+        // Prima chi dipende dagli altri, poi al contrario: i collegamenti restano sempre controllati.
+        for (const table of [...UNDO_TABLES].reverse()) db.exec(`DELETE FROM ${table}`);
+        for (const table of UNDO_TABLES) {
+          const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name).filter((name) => tables[table][0] && name in tables[table][0]);
+          const insert = columns.length && db.prepare(`INSERT INTO ${table} (${columns}) VALUES (${columns.map(() => '?')})`);
+          for (const row of tables[table]) insert.run(...columns.map((name) => row[name]));
+        }
+        // Già comprese nei dati arrivati: succede se l'invio era riuscito ma la conferma no.
+        db.prepare('DELETE FROM sync_pending WHERE id <= ?').run(done[syncSetting('device')] ?? 0);
+        for (const operation of db.prepare('SELECT * FROM sync_pending ORDER BY id').all()) {
+          const note = replay(operation);
+          db.prepare('DELETE FROM sync_notes WHERE id = ?').run(operation.id); // Di un tentativo precedente, non arrivato in fondo.
+          if (note) db.prepare('INSERT INTO sync_notes VALUES (?, ?, ?, ?, ?)').run(operation.id, operation.name, operation.args, note.kept, note.reason);
+        }
+        archive.setSetting('sync.applied', JSON.stringify(done));
+        archive.setSetting('sync.rev', rev);
+      });
+      lastOperation = null; // La copia per annullare è di prima dello scambio: toglierebbe le modifiche arrivate.
+    },
+    /** I dati di qui sostituiranno quelli condivisi; le modifiche altrui già contate restano contate. */
+    keepMine: ({ applied: done }) => archive.setSetting('sync.applied', JSON.stringify({ ...applied(), ...done })),
+    /** L'invio è riuscito: le modifiche fino a `last` sono condivise. */
+    done: (last, rev) => {
+      transaction(() => {
+        db.prepare('DELETE FROM sync_pending WHERE id <= ?').run(last);
+        archive.setSetting('sync.applied', JSON.stringify({ ...applied(), [syncSetting('device')]: last }));
+        archive.setSetting('sync.rev', rev);
+        archive.removeSetting('sync.restored');
+      });
+    },
+    /** Dopo un ripristino, prima di riaprire l'archivio. */
+    restored: () => {
+      db.exec('DELETE FROM sync_pending');
+      if (syncSetting('device')) archive.setSetting('sync.restored', '1');
+    },
+    notes: () => db.prepare('SELECT * FROM sync_notes ORDER BY id').all().map((note) => ({ ...note, args: JSON.parse(note.args) })),
+  };
 
   /* ---------- Azioni su più voci ---------- */
 
@@ -405,13 +577,13 @@ export function openDb(path, { keepCopy = true } = {}) {
       archive.saveRecurring(reassign(archive.recurring().find((r) => r.id === id), target));
     }),
     duplicateRecurring: (ids) => ids.forEach((id) => db.prepare(`
-      INSERT INTO recurring (name, category_id, subcategory_id, account_id, to_account_id, cents, unit, every, day, next_date, end_date, weekend, paused)
-      SELECT substr(name, 1, 32) || ' (copia)', category_id, subcategory_id, account_id, to_account_id, cents, unit, every, day, next_date, end_date, weekend, paused
-      FROM recurring WHERE id = ?`).run(id)),
+      INSERT INTO recurring (id, name, category_id, subcategory_id, account_id, to_account_id, cents, unit, every, day, next_date, end_date, weekend, paused)
+      SELECT ?, substr(name, 1, 32) || ' (copia)', category_id, subcategory_id, account_id, to_account_id, cents, unit, every, day, next_date, end_date, weekend, paused
+      FROM recurring WHERE id = ?`).run(newId(), recurringById(id).id)),
     /** Riattivando si riparte dalla prima scadenza da oggi in poi: quelle passate in pausa non vanno registrate. */
     pauseRecurring: (ids, { paused, today }) => ids.forEach((id) => {
       if (!paused) while (recurringById(id).next_date < today) advance(recurringById(id));
-      db.prepare('UPDATE recurring SET paused = ? WHERE id = ?').run(Number(paused), id);
+      db.prepare('UPDATE recurring SET paused = ? WHERE id = ?').run(Number(paused), recurringById(id).id);
     }),
     removeRecurring: (ids) => ids.forEach((id) => archive.removeRecurring(id)),
 
@@ -472,7 +644,7 @@ export function openDb(path, { keepCopy = true } = {}) {
         if (id) db.prepare('UPDATE categories SET name = ?, icon = ?, color = ? WHERE id = ?').run(checkName(name), symbol, color, id);
         else {
           if (!['spesa', 'entrata'].includes(kind)) throw new Error('Tipo non valido.');
-          db.prepare('INSERT INTO categories (name, kind, icon, color) VALUES (?, ?, ?, ?)').run(checkName(name), kind, symbol, color);
+          db.prepare('INSERT INTO categories (id, name, kind, icon, color) VALUES (?, ?, ?, ?, ?)').run(newId(), checkName(name), kind, symbol, color);
         }
       });
     },
@@ -489,7 +661,7 @@ export function openDb(path, { keepCopy = true } = {}) {
     saveSubcategory: ({ id, categoryId, name }) => {
       unique(() => (id
         ? db.prepare('UPDATE subcategories SET name = ? WHERE id = ?').run(checkName(name), id)
-        : db.prepare('INSERT INTO subcategories (category_id, name) VALUES (?, ?)').run(categoryId, checkName(name))));
+        : db.prepare('INSERT INTO subcategories (id, category_id, name) VALUES (?, ?, ?)').run(newId(), categoryId, checkName(name))));
     },
     archiveSubcategory: (id, archived) => {
       db.prepare('UPDATE subcategories SET archived = ? WHERE id = ?').run(Number(archived), id);
@@ -511,11 +683,13 @@ export function openDb(path, { keepCopy = true } = {}) {
     saveAccount: ({ id, name, type, openingCents, openingDate }) => {
       if (!Number.isSafeInteger(openingCents)) throw new Error('Saldo iniziale non valido.');
       const values = [checkName(name), type, openingCents, checkDate(openingDate)];
+      if (id) exists('accounts', id, 'Conto non trovato.');
       unique(() => (id
         ? db.prepare('UPDATE accounts SET name = ?, type = ?, opening_cents = ?, opening_date = ? WHERE id = ?').run(...values, id)
-        : db.prepare('INSERT INTO accounts (name, type, opening_cents, opening_date) VALUES (?, ?, ?, ?)').run(...values)));
+        : db.prepare('INSERT INTO accounts (id, name, type, opening_cents, opening_date) VALUES (?, ?, ?, ?, ?)').run(newId(), ...values)));
     },
     archiveAccount: (id, archived) => {
+      exists('accounts', id, 'Conto non trovato.');
       db.prepare('UPDATE accounts SET archived = ? WHERE id = ?').run(Number(archived), id);
     },
     /** I movimenti restano, senza conto. I trasferimenti, anche ricorrenti, non hanno senso senza uno dei due conti: spariscono. */
@@ -568,8 +742,8 @@ export function openDb(path, { keepCopy = true } = {}) {
         db.prepare(`UPDATE recurring SET name = ?, category_id = ?, subcategory_id = ?, account_id = ?, to_account_id = ?, cents = ?, unit = ?, every = ?,
           day = ?, next_date = ?, end_date = ?, weekend = ? WHERE id = ?`).run(...values, id);
       } else {
-        db.prepare(`INSERT INTO recurring (name, category_id, subcategory_id, account_id, to_account_id, cents, unit, every, day, next_date, end_date, weekend)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...values);
+        db.prepare(`INSERT INTO recurring (id, name, category_id, subcategory_id, account_id, to_account_id, cents, unit, every, day, next_date, end_date, weekend)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(newId(), ...values);
       }
     },
     /** Crea il movimento, o il trasferimento, e passa alla scadenza successiva. `accountId` serve solo se la voce non ha un conto. */
@@ -597,11 +771,15 @@ export function openDb(path, { keepCopy = true } = {}) {
     saveGoal: ({ id, name, target, dueDate }) => {
       if (!Number.isSafeInteger(target) || target <= 0) throw new Error('Importo non valido.');
       const values = [checkName(name), target, checkDate(dueDate)];
+      if (id) exists('goals', id, 'Obiettivo non trovato.');
       unique(() => (id
         ? db.prepare('UPDATE goals SET name = ?, target_cents = ?, due_date = ? WHERE id = ?').run(...values, id)
-        : db.prepare('INSERT INTO goals (name, target_cents, due_date) VALUES (?, ?, ?)').run(...values)));
+        : db.prepare('INSERT INTO goals (id, name, target_cents, due_date) VALUES (?, ?, ?, ?)').run(newId(), ...values)));
     },
-    archiveGoal: (id, archived) => { db.prepare('UPDATE goals SET archived = ? WHERE id = ?').run(Number(archived), id); },
+    archiveGoal: (id, archived) => {
+      exists('goals', id, 'Obiettivo non trovato.');
+      db.prepare('UPDATE goals SET archived = ? WHERE id = ?').run(Number(archived), id);
+    },
 
     month: (month) =>
       db.prepare(`${select} WHERE m.date BETWEEN ? AND ? ORDER BY m.date DESC, m.id DESC`)
@@ -628,10 +806,10 @@ export function openDb(path, { keepCopy = true } = {}) {
         if (!['spesa', 'entrata'].includes(kind)) throw new Error('Tipo non valido.');
         const clean = checkName(name);
         if (db.prepare('SELECT 1 FROM categories WHERE name = ?').get(clean)) throw new Error(`La categoria "${clean}" esiste già: sceglila dall'elenco, oppure riattivala se è archiviata.`);
-        return Number(db.prepare('INSERT INTO categories (name, kind, icon) VALUES (?, ?, ?)').run(clean, kind, '🏷️').lastInsertRowid);
+        return Number(db.prepare('INSERT INTO categories (id, name, kind, icon) VALUES (?, ?, ?, ?)').run(newId(), clean, kind, '🏷️').lastInsertRowid);
       });
       const category = (ref) => (ref && typeof ref === 'object' ? ids[ref.created] : ref);
-      const importId = db.prepare('INSERT INTO imports (file, date) VALUES (?, ?)').run(String(file).slice(0, 200), checkDate(date)).lastInsertRowid;
+      const importId = db.prepare('INSERT INTO imports (id, file, date) VALUES (?, ?, ?)').run(newId(), String(file).slice(0, 200), checkDate(date)).lastInsertRowid;
       const link = db.prepare('UPDATE movements SET import_id = ? WHERE id = ?');
       for (const row of rows) link.run(importId, insertMovement({ ...row, accountId, categoryId: category(row.category) }).lastInsertRowid);
       const remember = db.prepare('INSERT INTO import_rules VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET category_id = excluded.category_id');
@@ -639,7 +817,7 @@ export function openDb(path, { keepCopy = true } = {}) {
     }),
     /** `photo` è il nome della foto conservata, oppure null. Senza movimenti la foto è solo segnata come vista. */
     addReceipt: ({ file, photo = null, movements = [] }) => transaction(() => {
-      const receiptId = db.prepare('INSERT INTO receipts (file, photo) VALUES (?, ?)').run(file, photo).lastInsertRowid;
+      const receiptId = db.prepare('INSERT INTO receipts (id, file, photo) VALUES (?, ?, ?)').run(newId(), file, photo).lastInsertRowid;
       const link = db.prepare('UPDATE movements SET receipt_id = ? WHERE id = ?');
       for (const movement of movements) link.run(receiptId, insertMovement(movement).lastInsertRowid);
     }),
@@ -647,7 +825,7 @@ export function openDb(path, { keepCopy = true } = {}) {
     linkReceipt: ({ file, photo, movementId }) => {
       const { receiptId } = db.prepare('SELECT receipt_id AS receiptId FROM movements WHERE id = ?').get(movementId) ?? {};
       if (receiptId === undefined) throw new Error('Movimento non trovato.');
-      const { lastInsertRowid } = db.prepare('INSERT INTO receipts (file, photo) VALUES (?, ?)').run(file, photo);
+      const { lastInsertRowid } = db.prepare('INSERT INTO receipts (id, file, photo) VALUES (?, ?, ?)').run(newId(), file, photo);
       db.prepare('UPDATE movements SET receipt_id = ? WHERE id = ? OR receipt_id = ?').run(lastInsertRowid, movementId, receiptId);
     },
     receiptFiles: () => db.prepare('SELECT file FROM receipts').all().map((r) => r.file),
@@ -673,6 +851,7 @@ export function openDb(path, { keepCopy = true } = {}) {
       transaction(() => {
         db.exec('PRAGMA defer_foreign_keys = ON');
         for (const table of UNDO_TABLES) db.exec(`DELETE FROM ${table}; INSERT INTO ${table} SELECT * FROM temp.undo_${table}`);
+        db.prepare('DELETE FROM sync_pending WHERE id = ?').run(lastOperation);
       });
       lastOperation = null;
     },
@@ -683,6 +862,10 @@ export function openDb(path, { keepCopy = true } = {}) {
       db.prepare('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
     },
     removeSetting: (key) => { db.prepare('DELETE FROM settings WHERE key = ?').run(key); },
+    /** Per una copia che finirà altrove: via PIN, codice di recupero e tutto ciò che riguarda la sincronizzazione, anche dallo spazio libero del file. */
+    removePrivate: () => db.exec(`PRAGMA secure_delete = ON; DELETE FROM sync_pending; DELETE FROM sync_notes;
+      DELETE FROM settings WHERE key IN ('pin', 'recovery') OR key LIKE 'sync.%'; VACUUM`),
+    sync,
     copyTo: (file) => { db.prepare('VACUUM INTO ?').run(file); },
     changes: () => db.prepare('SELECT total_changes() AS n').get().n,
     check: () => db.prepare('PRAGMA integrity_check').get().integrity_check === 'ok',
@@ -692,7 +875,7 @@ export function openDb(path, { keepCopy = true } = {}) {
     'addTransfer', 'removeTransfer', 'saveRecurring', 'registerRecurring', 'skipRecurring', 'removeRecurring', 'saveGoal', 'archiveGoal',
     'importMovements', 'undoImport', 'addReceipt', 'linkReceipt', 'add', 'update', 'remove', 'group']) {
     const action = archive[name];
-    archive[name] = (...args) => undoable(() => action(...args));
+    archive[name] = (...args) => undoable(name, args, () => action(...args));
   }
   return archive;
 }

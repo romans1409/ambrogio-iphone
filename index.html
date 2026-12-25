@@ -1,46 +1,26 @@
 <!doctype html>
-<html lang="it">
+<html lang="it" class="phone">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; manifest-src 'self'; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com">
     <meta name="referrer" content="no-referrer">
     <meta name="robots" content="noindex">
-    <title>Ambrogio prova</title>
+    <meta name="format-detection" content="telephone=no, date=no">
+    <meta name="theme-color" content="#f5f7f5" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#111513" media="(prefers-color-scheme: dark)">
+    <title>Ambrogio</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="apple-touch-icon" href="icon.png">
     <link rel="icon" href="icon.png">
-    <link rel="stylesheet" href="style.css">
-    <script type="module" src="app.js"></script>
+    <link rel="stylesheet" href="ui/style.css">
+    <link rel="stylesheet" href="phone.css">
+    <script type="module" src="start.js"></script>
   </head>
   <body>
-    <h1>Ambrogio, prova</h1>
-    <p>Solo dati finti: non scrivere qui niente di vero.</p>
-
-    <section>
-      <h2>Risultati</h2>
-      <ul id="results" aria-live="polite"></ul>
-    </section>
-
-    <section>
-      <h2>Archivio</h2>
-      <p id="archive">Apro l'archivio…</p>
-      <button id="add" disabled>Aggiungi un movimento finto</button>
-    </section>
-
-    <section>
-      <h2>Dropbox</h2>
-      <p id="nokey" hidden>Manca ancora la chiave dell'app Dropbox.</p>
-      <form id="login" hidden>
-        <p>1. <a id="link" target="_blank" rel="noopener">Apri Dropbox</a>, consenti e copia il codice.</p>
-        <label>2. Incolla qui il codice <input name="code" required autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        <button>3. Collega</button>
-      </form>
-      <div id="connected" hidden>
-        <button id="test" disabled>Prova Dropbox</button>
-        <button id="logout" class="quiet">Scollega</button>
-      </div>
-      <p id="error" class="error" role="alert"></p>
-    </section>
+    <nav id="menu" aria-label="Menù principale" hidden></nav>
+    <main id="page"><p class="muted">Apro l'archivio…</p></main>
+    <dialog id="dialog"></dialog>
+    <div id="notices"><div id="toast" role="status"></div><div id="undo" role="status"></div></div>
   </body>
 </html>

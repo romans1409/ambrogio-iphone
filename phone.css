@@ -1,0 +1,83 @@
+/* Aggiustamenti per l'iPhone, sopra allo stile del computer (ui/style.css). Sotto i 16px il telefono ingrandisce la pagina a ogni campo. */
+:root { --tabs: calc(56px + env(safe-area-inset-bottom)); font: 16px/1.45 system-ui, sans-serif; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+body { position: fixed; inset: 0; height: auto; display: flex; flex-direction: column; }
+body.away > * { visibility: hidden; }
+small { font-size: 13px; }
+h1, .tile p, .balance { font-family: system-ui, sans-serif; }
+
+/* Menù in basso */
+nav { order: 1; flex: none; flex-direction: row; gap: 0; height: var(--tabs); padding: 0 4px env(safe-area-inset-bottom); border: 0; border-top: 1px solid var(--line); background: var(--card); overflow: hidden; }
+.brand { display: none; }
+nav a, nav a[aria-current] { flex: 1; min-width: 0; flex-direction: column; justify-content: center; gap: 4px; margin: 0; padding: 0; background: none; font-size: 11px; color: var(--muted); }
+nav a:last-child { margin-top: 0; }
+nav a[aria-current] { color: var(--accent); }
+nav .icon { width: 22px; height: 22px; }
+
+/* Pagina */
+main { flex: 1; padding: calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); gap: 14px; overscroll-behavior: contain; }
+body:has(#undo:not(:empty)) main { padding-bottom: 84px; } /* Annulla non deve coprire i pulsanti in fondo. */
+main > * { flex-shrink: 0; }
+.top { gap: 8px 12px; min-height: 44px; }
+.top > .primary[href="#/aggiungi"] { display: none; } /* È già nel menù. */
+.top > .month-picker { order: 1; flex-basis: 100%; margin: 0; justify-content: space-between; } /* Accanto al titolo resta Seleziona. */
+.top > .row { margin-left: auto; gap: 8px; }
+.top > .row:has(> .primary) { flex-basis: 100%; }
+.top > .row > .primary { order: -1; flex: 1 1 100%; justify-content: center; }
+.columns { gap: 14px; }
+.card { padding: 16px; gap: 14px; }
+
+/* Con le dita servono pulsanti di almeno 44px */
+.primary, .danger, .quiet, .back { min-height: 44px; }
+.quiet { padding: 0 12px; }
+.square { width: 44px; height: 44px; flex: none; }
+.segmented { align-self: stretch; }
+.segmented button { flex: 1; min-height: 40px; padding: 0 8px; }
+.pick { width: 24px; height: 24px; }
+.save-row { position: static; padding: 0; }
+.save-row .primary { flex: 1; justify-content: center; }
+.save-row .remove { color: var(--danger); }
+
+/* Campi */
+input:not([type=radio], [type=checkbox]), select { height: 46px; min-width: 0; }
+input[type=date], input[type=month] { appearance: none; }
+.row > .field, .row > #subcategory-slot { flex: 1 1 42%; min-width: 0; }
+.top-row { flex-direction: column; align-items: stretch; }
+.top-row .big, .row > .grow { flex: 1 1 100%; }
+.big > input:not([type=radio]) { height: 52px; max-width: none; }
+.field:has(> .sign) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; }
+.field:has(> .sign) > :is(label, small) { grid-column: 1 / -1; }
+.sign { border: 1px solid var(--line); font-size: 20px; font-weight: 600; color: var(--accent); }
+.big .sign { width: 52px; height: 52px; }
+.categories { grid-template-columns: repeat(auto-fill, minmax(94px, 1fr)); }
+.categories span { font-size: 13px; }
+.filters { gap: 10px; }
+.filters input { flex: 1 1 100%; max-width: none; }
+.filters select { flex: 1 1 40%; }
+
+/* Riquadri, barre e conti */
+.tiles { grid-template-columns: 1fr 1fr; gap: 10px; }
+.tiles .tile:not(.hero) { padding: 14px 16px; }
+.tiles .tile:last-child { grid-column: 1 / -1; }
+.tile:not(.hero) p { font-size: 20px; }
+.bars li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.bar-track { grid-area: 2 / 1 / auto / span 2; }
+.accounts { grid-template-columns: minmax(0, 1fr); }
+.account .square { width: 40px; }
+
+/* Un tocco sulla riga apre il movimento: da lì si modifica o si elimina. */
+.movements li { position: relative; min-height: 56px; }
+.movements .actions:has(> a) { position: absolute; inset: 0; }
+.movements .actions > a { width: 100%; height: 100%; }
+.movements .actions > a > .icon, .movements .actions:has(> a) > button { display: none; }
+
+/* Selezione di più voci */
+.selection { top: -12px; padding: 8px; }
+.pick-actions { margin: 0; }
+
+/* Finestre e avvisi */
+dialog { width: calc(100vw - 24px); max-width: 520px; max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); margin: calc(12px + env(safe-area-inset-top)) auto auto; padding: 18px; overflow-y: auto; }
+.checks { grid-template-columns: 1fr; }
+.recovery { flex-basis: 100%; font-size: 18px; }
+.lock { width: min(320px, 100%); }
+#notices { left: 16px; right: 16px; bottom: calc(var(--tabs) + 12px); align-items: center; }
+#toast { padding: 10px 16px; }
