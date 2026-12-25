@@ -68,6 +68,7 @@ button:disabled { opacity: .6; cursor: default; }
 .primary:hover, .danger:hover { filter: brightness(1.1); }
 .quiet { color: var(--accent); }
 .quiet:hover, .square:hover { background: var(--soft); }
+.link { padding: 0; color: var(--accent); text-decoration: underline; }
 .square { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); text-decoration: none; }
 .segmented { display: inline-flex; align-self: start; padding: 3px; gap: 2px; border-radius: 10px; background: var(--line); }
 .segmented button { padding: 6px 16px; border-radius: 8px; }

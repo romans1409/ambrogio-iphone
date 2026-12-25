@@ -14,10 +14,14 @@ export async function hashPin(pin) {
 /** Spazi, trattini e minuscole non contano. */
 export const plainCode = (text) => String(text ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
+/** Codice casuale da ricopiare, a gruppi di quattro. */
+export const randomCode = (length) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(length)), (byte) => CODE_LETTERS[byte % CODE_LETTERS.length]).join('').match(/.{4}/g).join('-');
+
 /** Codice di recupero nuovo: `code` si mostra una volta sola, `stored` è ciò che resta salvato. */
 export async function newRecoveryCode() {
-  const code = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => CODE_LETTERS[byte % CODE_LETTERS.length]).join('');
-  return { code: code.match(/.{4}/g).join('-'), stored: await hash(code) };
+  const code = randomCode(16);
+  return { code, stored: await hash(plainCode(code)) };
 }
 
 /** Controllo del PIN o del codice: dopo 5 errori di fila bisogna aspettare 30 secondi. */

@@ -1,14 +1,23 @@
 // L'archivio vive qui: il browser permette di scrivere su file in modo sincrono solo fuori dalla pagina.
 import { DATA_API, openDb } from './db.js';
 import { createLock } from './pin.js';
+import { createShare } from './share.js';
 
 const db = openDb('/finanze.db');
 const lock = createLock(() => db);
 lock.lock();
+// Accesso e codice stanno nell'archivio, accanto ai dati che aprono: da qui non escono, tranne il codice quando l'utente chiede di vederlo.
+const share = createShare({ archive: () => db });
 
 const { isLocked, unlock, recover, preparePin, confirmPin, removePin } = lock;
 const whenLocked = { isLocked, unlock, recover, lock: lock.lock };
-const actions = { ...Object.fromEntries(DATA_API.map((name) => [name, db[name]])), preparePin, confirmPin, removePin, settings: lock.state };
+const actions = { ...Object.fromEntries(DATA_API.map((name) => [name, db[name]])), preparePin, confirmPin, removePin,
+  settings: () => ({ ...lock.state(), sync: share.state() }),
+  share: (action, ...args) => {
+    if (!Object.hasOwn(share, action)) throw new Error('Azione non valida.');
+    return share[action](...args);
+  },
+};
 
 onmessage = async ({ data: { id, name, args } }) => {
   try {

@@ -29,6 +29,7 @@ const special = {
 };
 window.api = new Proxy(special, { get: (own, name) => own[name] ?? ((...args) => call(name, ...args)) });
 
+for (const name of ['chiave', 'dropbox', 'verifica', 'senzaRete']) localStorage.removeItem(name); // Lasciati dalla pagina di prova della tappa 1.
 navigator.serviceWorker?.register('sw.js', { type: 'module', updateViaCache: 'none' }).catch(console.error);
 navigator.storage.persist?.().catch(console.error);
 

@@ -402,7 +402,8 @@ export function openDb(path, { keepCopy = true, now = Date.now } = {}) {
           lost.add(`Il nome "${wanted}" esiste già: questa voce ora si chiama "${first.name}".`);
           continue;
         }
-        return { kept: 0, reason: /FOREIGN KEY constraint/.test(error.message) ? 'Usa una voce eliminata sull\'altro dispositivo.' : error.message };
+        return { kept: 0, reason: /FOREIGN KEY constraint/.test(error.message) ? 'Usa una voce eliminata sull\'altro dispositivo.'
+          : / non trovat[oa]\.$/.test(error.message) ? 'Questa voce è stata eliminata sull\'altro dispositivo.' : error.message };
       }
     }
   }
@@ -473,6 +474,9 @@ export function openDb(path, { keepCopy = true, now = Date.now } = {}) {
       if (syncSetting('device')) archive.setSetting('sync.restored', '1');
     },
     notes: () => db.prepare('SELECT * FROM sync_notes ORDER BY id').all().map((note) => ({ ...note, args: JSON.parse(note.args) })),
+    clearNotes: () => { db.exec('DELETE FROM sync_notes'); },
+    /** Dispositivo scollegato: i dati restano, le modifiche non si annotano più. */
+    stop: () => transaction(() => db.exec("DELETE FROM sync_pending; DELETE FROM sync_notes; DELETE FROM settings WHERE key LIKE 'sync.%'")),
   };
 
   /* ---------- Azioni su più voci ---------- */

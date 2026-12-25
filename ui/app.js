@@ -91,6 +91,26 @@ async function offerUndo() {
   if (last === offered) return;
   offered = last;
   undoSlot.innerHTML = last ? html`<button data-undo>${icon('undo')} Annulla ultima operazione</button>` : '';
+  if (last) syncSoon();
+}
+
+/* Scambio con gli altri dispositivi. Appena parte non si può più annullare: dopo una modifica si aspetta che Annulla sparisca. */
+const SYNC_EVERY = 120_000;
+let syncTimer;
+const syncSoon = (wait = 11_000) => {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => (document.hidden || !undoSlot.innerHTML || wait === 0 ? syncNow() : syncSoon(2000)), wait);
+};
+async function syncNow() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncSoon(0), SYNC_EVERY);
+  if (document.querySelector('#menu').hidden) return; // App bloccata.
+  const changed = await api.share('run').catch(() => false);
+  if (!changed) return offerUndo();
+  notify('Aggiornato con le modifiche di un altro dispositivo');
+  // Chi sta scrivendo o scegliendo non deve perdere niente: vedrà i dati nuovi alla prossima pagina.
+  const busy = dialog.open || picked || draft || scan || document.activeElement.matches('input, select') || (currentRoute()[0] === 'aggiungi' && currentRoute()[1]);
+  if (busy) await offerUndo(); else await renderKeeping();
 }
 
 const errorText = (error) => error.message.replace(/^Error invoking remote method '\w+': (\w*Error: )?/, '');
@@ -330,7 +350,7 @@ function balanceChart(rows) {
 
 async function home() {
   if (state.home === 'proiezioni') return projections();
-  const [movements, { backup }, recurring] = await Promise.all([api.month(state.month), api.settings(), api.recurring()]);
+  const [movements, { backup, sync }, recurring] = await Promise.all([api.month(state.month), api.settings(), api.recurring()]);
   const current = state.month === today().slice(0, 7);
   const soon = new Date();
   soon.setDate(soon.getDate() + 14);
@@ -345,7 +365,9 @@ async function home() {
 
   return html`
     <header class="top"><h1>Home</h1>${homeSwitch()}${monthPicker()}<a class="primary" href="#/aggiungi">${icon('add')} Aggiungi</a></header>
-    ${PHONE ? html`<p class="notice"><b>Versione di prova.</b> Non è ancora collegata al computer: usala solo con dati finti.</p>` : backup.dir && !backup.error ? '' : html`<p class="notice">${backup.error ? `Copia di sicurezza non riuscita: ${backup.error}` : 'Le copie di sicurezza non sono attive.'}
+    ${sync.problem && sync.problem.kind !== 'rete' ? html`<p class="notice"><b>Sincronizzazione ferma.</b> ${sync.problem.text} <a href="#/impostazioni">Controlla</a></p>` : ''}
+    ${sync.notes.length ? html`<p class="notice">${sync.notes.length === 1 ? 'Una modifica fatta' : `${sync.notes.length} modifiche fatte`} su due dispositivi insieme: guarda che cosa è cambiato. <button class="link" data-open="shareNotes">Vedi</button></p>` : ''}
+    ${PHONE ? sync.connected ? '' : html`<p class="notice"><b>Non è collegato.</b> I dati restano solo su questo iPhone, senza copie. <a href="#/impostazioni">Collega il computer</a></p>` : backup.dir && !backup.error ? '' : html`<p class="notice">${backup.error ? `Copia di sicurezza non riuscita: ${backup.error}` : 'Le copie di sicurezza non sono attive.'}
       <a href="#/impostazioni">${backup.error ? 'Controlla' : 'Attivale'}</a></p>`}
     <section class="tiles" aria-label="Riepilogo del mese">
       <div class="tile hero"><h2>Saldo del mese</h2><p>${formatEuro(t.balance)}</p>
@@ -636,14 +658,34 @@ function categoriesPage() {
       <section class="card"><h2>${label}</h2><ul class="movements">${categories.filter((c) => c.kind === kind).map(row)}</ul></section>`)}`;
 }
 
+/** Collegamento con gli altri dispositivi. Lo scambio sta in share.js. */
+function shareSection({ connected, last, problem, pending, notes }) {
+  if (!connected) {
+    return html`<section class="card narrow"><h2>Dispositivi collegati</h2>
+      <p>Usa gli stessi dati su computer e iPhone. Passano dal tuo Dropbox in un file cifrato, che si apre solo con un codice che resta a te.</p>
+      <div class="row"><button class="primary" data-open="share">Collega questo ${PHONE ? 'iPhone' : 'computer'}</button></div></section>`;
+  }
+  const time = new Date(last);
+  const when = `${isoDate(time) === today() ? 'oggi' : localDate(isoDate(time), { day: 'numeric', month: 'long' })} alle ${time.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}`;
+  return html`<section class="card narrow"><h2>Dispositivi collegati</h2>
+    <p>Collegato. Ultimo scambio riuscito: ${when}.${pending ? html` <b>${plural(pending, 'modifica da inviare', 'modifiche da inviare')}.</b>` : ''}</p>
+    ${problem ? html`<p class="${problem.kind === 'rete' ? 'muted' : 'error'}" role="alert">${problem.text}</p>` : ''}
+    <p class="muted">Le modifiche partono da sole dopo qualche secondo e arrivano quando apri l'app sull'altro dispositivo. PIN, tema e foto degli scontrini restano su ogni dispositivo.</p>
+    <div class="row"><button class="primary" data-sync>Sincronizza ora</button>
+      ${problem?.kind === 'accesso' ? html`<button class="quiet" data-open="share">Rientra in Dropbox</button>` : ''}
+      ${notes.length ? html`<button class="quiet" data-open="shareNotes">Modifiche da controllare</button>` : ''}
+      <button class="quiet" data-open="shareCode">Mostra il codice</button><button class="quiet" data-open="shareStop">Scollega</button></div></section>`;
+}
+
 async function settings() {
-  const { theme, dataFile, hasPin, backup } = await api.settings();
+  const { theme, dataFile, hasPin, backup, sync } = await api.settings();
   const dayName = (day) => localDate(day, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   return html`
     <header class="top"><h1>Impostazioni</h1></header>
     <section class="card narrow"><h2>Aspetto</h2>
       <div class="segmented" role="group" aria-label="Tema">${[['system', 'Sistema'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([value, label]) => html`
         <button data-theme="${value}" aria-pressed="${value === theme}">${label}</button>`)}</div></section>
+    ${shareSection(sync)}
     ${PHONE ? '' : html`<section class="card narrow"><h2>Categorie</h2><p>Nomi, icone, colori e sottocategorie.</p><a href="#/categorie">Gestisci le categorie</a></section>
     <section class="card narrow"><h2>Importa da file</h2><p>Uno storico tenuto in Excel o l'estratto conto della banca.</p><a href="#/importa">Importa da Excel o CSV</a></section>`}
     <section class="card narrow"><h2>PIN all'apertura</h2>
@@ -651,7 +693,7 @@ async function settings() {
       <p class="muted">Ferma chi curiosa nell'app, ma non cifra il file dei dati. Quando lo scegli ricevi un codice di recupero, da conservare: se l'hai perso, cambia il PIN e ne avrai uno nuovo.</p>
       <div class="row"><button class="primary" data-open="pin" data-mode="set">${hasPin ? 'Cambia PIN' : 'Imposta PIN'}</button>
         ${hasPin ? html`<button class="quiet" data-open="pin" data-mode="remove">Togli PIN</button>` : ''}</div></section>
-    ${PHONE ? html`<section class="card narrow"><h2>I tuoi dati</h2><p>Restano su questo iPhone e non sono ancora collegati al computer. Se elimini l'app dalla schermata Home, spariscono.</p></section>` : html`<section class="card narrow"><h2>Copie di sicurezza</h2>
+    ${PHONE ? html`<section class="card narrow"><h2>I tuoi dati</h2><p>${sync.connected ? 'Sono su questo iPhone e, cifrati, nel tuo Dropbox. Se elimini l\'app dalla schermata Home, li ritrovi collegandola di nuovo con il codice.' : 'Restano solo su questo iPhone. Se elimini l\'app dalla schermata Home, spariscono.'}</p></section>` : html`<section class="card narrow"><h2>Copie di sicurezza</h2>
       ${backup.dir ? html`<p>Una copia al giorno, quando chiudi l'app. Restano le ultime 30, in questa cartella:</p><code>${backup.dir}</code>
         <p>${backup.days.length ? `Ultima copia: ${dayName(backup.days[0])}.` : 'Nessuna copia, per ora.'}</p>`
         : html`<p>Scegli una cartella fuori da questo computer, per esempio un cloud personale o una chiavetta. L'app ci salverà una copia al giorno.</p>`}
@@ -1004,6 +1046,16 @@ const placeDialog = (action, title, submitText) => formDialog(action, `${title} 
   <p class="muted">Cambia solo ciò che serve: il resto rimane uguale.</p>${targetFields(chosen())}
   <div class="row"><div class="field"><label for="month">Altro mese, stesso giorno</label><input id="month" name="month" type="month"></div>${dateField('Oppure giorno preciso', '')}</div>`, { submit: submitText });
 
+/** Come si chiamano, negli avvisi della sincronizzazione, le modifiche dell'archivio. */
+const CHANGES = {
+  add: 'Movimento nuovo', update: 'Movimento modificato', remove: 'Movimento eliminato', group: 'Azione su più voci',
+  saveAccount: 'Conto', archiveAccount: 'Conto archiviato o riattivato', removeAccount: 'Conto eliminato', addTransfer: 'Trasferimento', removeTransfer: 'Trasferimento eliminato',
+  saveRecurring: 'Voce ricorrente', registerRecurring: 'Scadenza registrata', skipRecurring: 'Scadenza saltata', removeRecurring: 'Voce ricorrente eliminata',
+  saveCategory: 'Categoria', archiveCategory: 'Categoria archiviata o riattivata', saveSubcategory: 'Sottocategoria', archiveSubcategory: 'Sottocategoria archiviata o riattivata',
+  saveBudget: 'Budget', saveGoal: 'Obiettivo', archiveGoal: 'Obiettivo archiviato o riattivato',
+  importMovements: 'Importazione da file', undoImport: 'Importazione annullata', addReceipt: 'Spesa da scontrino', linkReceipt: 'Foto collegata',
+};
+
 const UNDO_HINT = 'Per 10 secondi puoi ancora annullare.';
 
 const removeDialog = (title, text, action, done, label = 'Elimina') => openDialog(html`<h2>${title}</h2><p>${text}</p>
@@ -1187,11 +1239,59 @@ const DIALOGS = {
         <input id="ending" name="ending" class="short" maxlength="4" autocomplete="off" spellcheck="false"></div>
       <p class="muted">Se chiudi questa finestra prima, il PIN non cambia.</p>`, { submit: 'L\'ho salvato, attiva il PIN' });
   },
+  async share() {
+    const { sync } = await api.settings();
+    formDialog('shareLogin', sync.connected ? 'Rientra in Dropbox' : 'Collega Dropbox', html`
+      <p>1. Apri Dropbox, entra nel tuo account <b>personale</b>, consenti e copia il codice che compare.</p>
+      <div>${PHONE ? html`<a class="primary" target="_blank" rel="noopener" href="${await api.share('link')}">Apri Dropbox</a>` : html`<button type="button" class="primary" data-dropbox>Apri Dropbox nel browser</button>`}</div>
+      <div class="field"><label for="code">2. Incolla qui il codice di Dropbox</label><input id="code" name="code" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`, { submit: 'Continua' });
+  },
+  /** Primo dispositivo: il codice nasce qui, e il collegamento parte quando se ne riscrive la fine. */
+  shareNew(code) {
+    formDialog('shareConfirm', 'Salva il codice di collegamento', html`
+      ${PHONE ? html`<p class="notice">Su Dropbox non ci sono ancora dati condivisi: partiranno quelli di questo iPhone. Se i tuoi dati sono sul computer, annulla e collega prima quello.</p>` : ''}
+      <p class="warning"><b>Apre i tuoi dati condivisi: serve per collegare gli altri dispositivi e per ritrovare i dati se li perdi tutti.</b> Scrivilo su carta o mettilo nel tuo gestore di password. Non salvarlo in Dropbox e non darlo a nessuno.</p>
+      <div class="row"><code class="recovery">${code}</code><button type="button" class="quiet" data-copy="${code}">Copia</button></div>
+      <div class="field"><label for="ending">Per iniziare, riscrivi gli ultimi 4 caratteri del codice che hai salvato</label>
+        <input id="ending" name="ending" class="short" maxlength="4" autocomplete="off" spellcheck="false"></div>`, { submit: 'L\'ho salvato, collega' });
+  },
+  shareUnlock: () => formDialog('shareUnlock', 'Apri i dati condivisi', html`
+    <p>Su Dropbox ci sono già i dati di un altro dispositivo. Scrivi il codice di collegamento: lo trovi su quello, in Impostazioni, con <b>Mostra il codice</b>.</p>
+    <div class="field"><label for="code">Codice di collegamento</label><input id="code" name="code" class="code" maxlength="32" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"></div>
+    <p class="muted">Se il codice è perso e nessun dispositivo è più collegato, elimina il file <b>ambrogio.dati</b> dal tuo Dropbox, nella cartella App, e ricomincia.</p>`, { submit: 'Continua' }),
+  /** Dati da entrambe le parti: decide l'utente, senza una scelta già fatta. */
+  shareKeep({ shared, here }) {
+    const text = ({ movements, last }) => `${plural(movements, 'movimento', 'movimenti')}${last ? `, l'ultimo del ${localDate(last, { day: 'numeric', month: 'long', year: 'numeric' })}` : ''}`;
+    formDialog('shareJoin', 'Quali dati vuoi tenere?', html`
+      <p>Ci sono dati sia qui sia su Dropbox. Non si possono unire: quelli che non scegli vengono <b>sostituiti, su tutti i dispositivi collegati</b>.</p>
+      <label class="sheet-item"><input type="radio" name="keep" value="theirs"><span class="what"><b>Quelli condivisi</b><small>${text(shared)}</small></span></label>
+      <label class="sheet-item"><input type="radio" name="keep" value="mine"><span class="what"><b>Quelli di questo ${PHONE ? 'iPhone' : 'computer'}</b><small>${text(here)}</small></span></label>
+      ${PHONE ? '' : html`<p class="muted">Se scegli quelli condivisi, prima salvo una copia dei dati di questo computer accanto al loro file.</p>`}`, { submit: 'Collega' });
+  },
+  async shareCode() {
+    const code = await api.share('code');
+    openDialog(html`<h2>Codice di collegamento</h2><p>Scrivilo sull'altro dispositivo quando lo colleghi. Chi ha il codice e il tuo Dropbox può leggere i tuoi dati.</p>
+      <div class="row"><code class="recovery">${code}</code><button class="quiet" data-copy="${code}">Copia</button></div>
+      <div class="row"><button class="primary" data-close autofocus>Chiudi</button></div>`);
+  },
+  shareStop: () => formDialog('shareStop', 'Scollegare questo dispositivo?', html`
+    <p>I dati restano qui, ma le modifiche non passeranno più agli altri dispositivi.</p>
+    <label class="sheet-item"><input type="checkbox" name="erase"><span class="what">Elimina anche i dati condivisi da Dropbox<small>Prima scollega gli altri dispositivi: uno ancora collegato li invierebbe di nuovo.</small></span></label>`, { submit: 'Scollega', danger: true }),
+  async shareNotes() {
+    const { sync } = await api.settings();
+    openDialog(html`<h2>Modifiche da controllare</h2><p class="muted">Le hai fatte qui mentre sull'altro dispositivo gli stessi dati cambiavano.</p>
+      <ul class="movements">${sync.notes.map(({ name, args, kept, reason }) => {
+        const about = args.find((arg) => arg && typeof arg === 'object' && !Array.isArray(arg)) ?? {};
+        const detail = [about.name || about.note, about.cents && formatEuro(about.cents)].filter(Boolean).join(', ');
+        return html`<li><span class="what"><b>${CHANGES[name] ?? 'Modifica'}${detail ? `: ${detail}` : ''}</b><small>${kept ? 'Salvata, ma cambiata' : 'Non applicata'}. ${reason}</small></span></li>`;
+      })}</ul>
+      <div class="row"><button class="primary" data-seen>Ho visto</button><button class="quiet" data-close>Chiudi</button></div>`);
+  },
   async restore() {
-    const { backup } = await api.settings();
+    const { backup, sync } = await api.settings();
     formDialog('restore', 'Ripristina una copia', html`
       <div class="field"><label for="day">Copia del giorno</label><select id="day" name="day">${options(backup.days.map((day) => ({ id: day, name: localDate(day, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) })))}</select></div>
-      <p>I dati attuali saranno sostituiti con quelli della copia: ciò che hai aggiunto dopo quel giorno sparirà dall'app.</p>
+      <p>I dati attuali saranno sostituiti con quelli della copia: ciò che hai aggiunto dopo quel giorno sparirà dall'app${sync.connected ? html`, <b>anche sugli altri dispositivi collegati</b>` : ''}.</p>
       <p class="muted">Prima di sostituirli, l'app salva i dati attuali nel file <b>finanze-prima-del-ripristino.db</b>, accanto a quello dei dati.</p>`, { submit: 'Sostituisci i dati' });
   },
 };
@@ -1249,11 +1349,45 @@ const enter = (check, then) => async (formElement) => {
   document.querySelector('#menu').hidden = false;
   await render();
   await then?.();
+  syncSoon(0);
 };
 
 const storeReceipt = submit(saveReceipt, 'Spesa salvata');
 
+/** Modulo a più passi: se `send` riesce apre da sé la finestra successiva. */
+const step = (send) => async (formElement) => {
+  const button = formElement.querySelector('.row:last-child > :is(.primary, .danger)');
+  const error = formElement.querySelector('.error');
+  button.disabled = true;
+  error.textContent = '';
+  try {
+    await send(Object.fromEntries(new FormData(formElement)));
+  } catch (problem) {
+    error.textContent = errorText(problem);
+  } finally {
+    button.disabled = false;
+  }
+};
+async function linked(text = 'Dispositivo collegato') {
+  dialog.close();
+  notify(text);
+  await render();
+}
+
 const FORMS = {
+  shareLogin: step(async ({ code }) => {
+    const next = await api.share('login', code);
+    if (next === 'nuovo') DIALOGS.shareNew(await api.share('begin'));
+    else if (next === 'codice') DIALOGS.shareUnlock();
+    else { await linked('Accesso a Dropbox riuscito'); await syncNow(); }
+  }),
+  shareConfirm: step(async ({ ending }) => { await api.share('confirm', ending); await linked(); }),
+  shareUnlock: step(async ({ code }) => {
+    const choice = await api.share('unlock', code);
+    if (choice) DIALOGS.shareKeep(choice); else await linked();
+  }),
+  shareJoin: step(async ({ keep }) => { await api.share('join', keep); await linked(); }),
+  shareStop: step(async ({ erase }) => { await api.share('stop', { erase: Boolean(erase) }); await linked('Dispositivo scollegato'); }),
   moveSavings: groupForm('moveSavings', 'Risparmi spostati', (v) => ({ goalId: Number(v.toGoal) || null })),
   removeGoals: groupForm('removeGoals', 'Obiettivi eliminati', (v) => ({ savings: Boolean(v.savings) })),
   copyMovements: groupForm('copyMovements', 'Movimenti copiati', readTarget),
@@ -1422,7 +1556,7 @@ async function handleClick(event) {
   const target = event.target.closest('button, a, [data-pick]');
   if (!target) return;
   const { month, year, kind, view, theme, day, remove, confirmRemove: confirmed, open, act, id, value, home: homeView } = target.dataset;
-  if (target.closest('dialog') && target.matches('a, [data-close]')) dialog.close();
+  if (target.closest('dialog') && target.matches('a:not([target]), [data-close]')) dialog.close();
 
   if ('sign' in target.dataset) {
     const field = target.previousElementSibling;
@@ -1440,6 +1574,14 @@ async function handleClick(event) {
     await render({ focus: '[data-pick-all]' });
   } else if ('export' in target.dataset) exportChosen();
   else if ('lock' in target.dataset) await showLock(target.dataset.lock);
+  else if ('dropbox' in target.dataset) await api.openDropbox();
+  else if ('seen' in target.dataset) { await api.share('seen'); dialog.close(); await render(); }
+  else if ('sync' in target.dataset) {
+    target.disabled = true;
+    await syncNow();
+    notify((await api.settings()).sync.problem ? 'Scambio non riuscito' : 'Tutto aggiornato');
+    if (currentRoute()[0] === 'impostazioni') await render();
+  }
   else if (target.dataset.copy) {
     await navigator.clipboard.writeText(target.dataset.copy);
     target.textContent = 'Copiato';
@@ -1626,7 +1768,7 @@ async function showLock(forgotten) {
       : pinInput('pin', 'Inserisci il PIN')}
     <p class="error" role="alert"></p><button class="primary">${forgotten ? 'Continua' : 'Entra'}</button>
     <button type="button" class="quiet" data-lock="${forgotten ? '' : 'forgotten'}">${forgotten ? 'Torna al PIN' : 'PIN dimenticato?'}</button>
-    ${forgotten && PHONE ? html`<details><summary>Hai perso anche il codice?</summary><p>Senza PIN e senza codice non si entra. Puoi solo eliminare Ambrogio dalla schermata Home e aggiungerlo di nuovo: riparte vuoto, e ciò che avevi scritto qui si perde.</p></details>`
+    ${forgotten && PHONE ? html`<details><summary>Hai perso anche il codice?</summary><p>Senza PIN e senza codice non si entra. Puoi solo eliminare Ambrogio dalla schermata Home e aggiungerlo di nuovo: riparte vuoto. Se era collegato al computer, ritrovi i dati con il codice di collegamento; altrimenti sono persi.</p></details>`
       : forgotten ? html`<details><summary>Hai perso anche il codice?</summary><p>I tuoi dati non sono persi. Chiudi Ambrogio, apri ${navigator.platform.startsWith('Mac') ? 'Terminale' : 'PowerShell'} e incolla questo comando: riapre l'app senza PIN.</p><code>${await api.resetCommand()}</code></details>` : ''}</form>`;
   page.querySelector('input').focus();
 }
@@ -1638,6 +1780,7 @@ if (PHONE) {
     if (document.hidden) {
       left = Date.now();
       document.body.classList.add('away');
+      syncNow().catch(report); // L'iPhone tra poco ferma l'app: si prova a inviare subito.
       return;
     }
     if (Date.now() - left > 60_000) {
@@ -1649,7 +1792,12 @@ if (PHONE) {
       }
     }
     document.body.classList.remove('away');
+    syncSoon(0);
   });
-}
+} else window.addEventListener('focus', () => { if (!undoSlot.innerHTML) syncSoon(0); });
 
-if (await api.isLocked()) await showLock(); else await render();
+if (await api.isLocked()) await showLock();
+else {
+  await render();
+  syncSoon(0);
+}

@@ -77,7 +77,7 @@ input[type=date], input[type=month] { appearance: none; }
 /* Finestre e avvisi */
 dialog { width: calc(100vw - 24px); max-width: 520px; max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); margin: calc(12px + env(safe-area-inset-top)) auto auto; padding: 18px; overflow-y: auto; }
 .checks { grid-template-columns: 1fr; }
-.recovery { flex-basis: 100%; font-size: 18px; }
+.recovery { flex-basis: 100%; padding: 10px 4px; font-size: 16px; letter-spacing: 0; white-space: nowrap; }
 .lock { width: min(320px, 100%); }
 #notices { left: 16px; right: 16px; bottom: calc(var(--tabs) + 12px); align-items: center; }
 #toast { padding: 10px 16px; }
