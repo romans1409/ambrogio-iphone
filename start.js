@@ -23,7 +23,84 @@ const theme = () => (Object.hasOwn(SCHEMES, localStorage.tema ?? '') ? localStor
 const applyTheme = () => { document.documentElement.style.colorScheme = SCHEMES[theme()]; };
 applyTheme();
 
+/** Foto in attesa di essere salvata: { id, file, jpeg }. Sta nella pagina, così non si perde se intanto scatta il blocco. */
+let pending = null;
+const LONG_SIDE = 2000;
+/** Rimpicciolisce la foto. Passando da un'immagine si raddrizza da sola e i dati nascosti, come il luogo dello scatto, spariscono. */
+async function shrink(blob) {
+  const image = new Image();
+  image.src = URL.createObjectURL(blob);
+  try {
+    await image.decode().catch(() => { throw new Error('Questo file non è una foto leggibile.'); });
+    const scale = Math.min(1, LONG_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(image.naturalWidth * scale);
+    canvas.height = Math.round(image.naturalHeight * scale);
+    const pen = canvas.getContext('2d');
+    pen.fillStyle = '#fff'; // Un PNG trasparente diventerebbe nero.
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.7));
+    canvas.width = 0; // L'iPhone libera tardi la memoria delle immagini.
+    if (!jpeg) throw new Error('Non riesco a preparare la foto: chiudi qualche app e riprova.');
+    return new Uint8Array(await jpeg.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(image.src);
+  }
+}
+
+const PATIENCE_MS = 15_000;
+/** Totale, data e negozio della foto. Se non ci riesce o ci mette troppo restano vuoti: si scrivono a mano. */
+async function readText(jpeg) {
+  let engine;
+  let timer;
+  try {
+    const [{ OCRClient }, { readPhoto }, { isoDate }, image, ...files] = await Promise.all([import('./tesseract/lib.js'), import('./reader.js'), import('./ui/calc.js'),
+      createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' })), ...['tesseract-core.wasm', 'ita.traineddata'].map(async (name) => (await fetch(`tesseract/${name}`)).arrayBuffer())]);
+    engine = new OCRClient({ wasmBinary: files[0] });
+    const draw = (scale) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(image.width * scale);
+      canvas.height = Math.round(image.height * scale);
+      const pen = canvas.getContext('2d', { willReadFrequently: true });
+      pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const points = pen.getImageData(0, 0, canvas.width, canvas.height);
+      canvas.width = 0;
+      return points;
+    };
+    return await Promise.race([
+      engine.loadModel(files[1]).then(() => readPhoto(engine, draw, isoDate(new Date()))),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Lettura troppo lenta.')), PATIENCE_MS); }),
+    ]);
+  } catch (error) {
+    console.warn(error);
+    return { cents: null, date: null, shop: '' };
+  } finally {
+    clearTimeout(timer);
+    engine?.destroy(); // Libera la memoria.
+  }
+}
+const base64 = (bytes) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result.split(',')[1]);
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(new Blob([bytes]));
+});
+async function storeReceipt({ id, keep, ...rest }) {
+  if (pending?.id !== id) throw new Error('Questa foto non è più aperta: sceglila di nuovo.');
+  await call('storeReceipt', { id, file: pending.file, jpeg: keep ? pending.jpeg : null, ...rest });
+  pending = null;
+}
+
 const special = {
+  readReceipt: async (name, bytes) => {
+    const jpeg = await shrink(new Blob([bytes]));
+    pending = { id: crypto.randomUUID(), file: `${name}|${bytes.length}`, jpeg };
+    return { id: pending.id, found: await readText(jpeg), image: await base64(jpeg) };
+  },
+  saveReceipt: storeReceipt,
+  linkReceipt: ({ id, movementId }) => storeReceipt({ id, keep: true, movementId }),
+  photo: async (id) => base64(await call('photo', id)),
   settings: async () => ({ ...await call('settings'), theme: theme(), backup: {} }),
   setTheme: async (name) => { localStorage.tema = name; applyTheme(); },
 };

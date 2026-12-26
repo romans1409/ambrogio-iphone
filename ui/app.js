@@ -11,7 +11,7 @@ const { api } = window;
 const PHONE = document.documentElement.classList.contains('phone');
 /** In basso ci stanno cinque pagine: le altre si aprono da Altro. */
 const PHONE_TABS = ['home', 'aggiungi', 'storico', 'conti', 'altro'];
-const PC_ONLY = ['scontrini', 'importa'];
+const PC_ONLY = ['importa'];
 const page = document.querySelector('#page');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
@@ -261,7 +261,7 @@ function movementList(movements, { actions = false } = {}) {
     <span class="what"><b>${title(m)}</b><small>${details(m)}</small></span>
     ${amount(m)}
     ${actions && picked ? pickBox(m, `${title(m)}, ${formatEuro(m.cents)}`) : ''}
-    ${m.photo && !PHONE ? html`<button class="square" data-open="photo" data-id="${m.id}" aria-label="Foto dello scontrino di ${title(m)}" title="Foto dello scontrino">${icon('camera')}</button>` : ''}
+    ${m.photo ? html`<button class="square" data-open="photo" data-id="${m.id}" aria-label="Foto dello scontrino di ${title(m)}" title="Foto dello scontrino">${icon('camera')}</button>` : ''}
     ${actions && !picked ? html`<span class="actions">
       <a class="square" href="#/aggiungi/${m.id}" aria-label="Modifica ${title(m)}" title="Modifica">${icon('edit')}</a>
       <button class="square" data-remove="${m.id}" aria-label="Elimina ${title(m)}" title="Elimina">${icon('remove')}</button>
@@ -410,7 +410,8 @@ async function form(id) {
   const kinds = [['spesa', 'Spesa'], ['entrata', 'Entrata'], ['risparmio', 'Risparmio']];
 
   return html`
-    <header class="top">${editing ? html`<button class="back" data-back aria-label="Torna indietro" title="Torna indietro">${icon('back')}</button>` : ''}<h1>${editing ? 'Modifica movimento' : 'Aggiungi'}</h1></header>
+    <header class="top">${editing ? html`<button class="back" data-back aria-label="Torna indietro" title="Torna indietro">${icon('back')}</button>` : ''}<h1>${editing ? 'Modifica movimento' : 'Aggiungi'}</h1>${PHONE && !editing ? html`
+      <div class="row"><a class="quiet" href="#/scontrini">${icon('camera')} Scontrino</a></div>` : ''}</header>
     <div class="columns form-columns">
       <form class="card" id="movement" data-form="movement" data-id="${editing?.id}" novalidate>
         ${editing ? '' : html`<div class="segmented" role="group" aria-label="Tipo di movimento">${kinds.map(([kind, label]) => html`
@@ -647,7 +648,7 @@ async function accountsPage() {
 
 /** Solo su iPhone: le pagine che non sono nel menù in basso. */
 const backToMore = () => (PHONE ? html`<a class="back" href="#/altro" aria-label="Torna ad Altro" title="Torna ad Altro">${icon('back')}</a>` : '');
-const MORE = [['budget', 'Un tetto alle spese di ogni mese'], ['ricorrenti', 'Affitto, abbonamenti, stipendio'], ['obiettivi', 'Quanto mettere da parte, e per quando'],
+const MORE = [['scontrini', 'Una foto e l\'importo della spesa'], ['budget', 'Un tetto alle spese di ogni mese'], ['ricorrenti', 'Affitto, abbonamenti, stipendio'], ['obiettivi', 'Quanto mettere da parte, e per quando'],
   ['analisi', 'Un anno intero, mese per mese'], ['categorie', 'Nomi, icone, colori e sottocategorie'], ['impostazioni', 'Dispositivi collegati, PIN e aspetto']];
 function morePage() {
   return html`<header class="top"><h1>Altro</h1></header>
@@ -782,8 +783,12 @@ const picture = (base64, text) => html`<img src="data:image/jpeg;base64,${base64
 const receiptCategories = (selected) => html`<option value="">Scegli…</option>${options(active(categories).filter((c) => c.kind === 'spesa'), selected)}`;
 
 async function receiptsPage() {
-  const header = html`<header class="top"><h1>Scontrini</h1></header>`;
+  const header = html`<header class="top">${backToMore()}<h1>Scontrini</h1></header>`;
   if (scan) return html`${header}${await receiptForm()}`;
+  if (PHONE) return html`${header}
+    <section class="card"><h2>Aggiungi uno scontrino</h2><p>Scatta una foto diritta, da vicino e con buona luce. Leggo totale, data e negozio; tu controlli.</p>
+      <label class="primary file-button">${icon('camera')} Scatta o scegli una foto<input type="file" accept="image/*" data-scan-file></label>
+      <p class="muted">La lettura avviene sull'iPhone: la foto non viene inviata a nessuno. Se la conservi resta solo su questo iPhone, senza copie: sul computer arriva la spesa, non la foto.</p></section>`;
   const { dir, files, total, error } = await api.receipts();
   const photoButton = html`<label class="${dir ? 'quiet' : 'primary'} file-button">Scegli una foto<input type="file" accept="image/*,.heic,.heif" data-scan-file></label>`;
   return html`${header}
@@ -819,7 +824,7 @@ async function receiptForm() {
         <div id="subcategory-slot">${subcategoryField(category?.id)}</div>${accountField('spesa')}</div>
       <div id="parts"></div>
       <div class="row"><button type="button" class="quiet" data-add-part>Dividi tra più categorie</button><span class="muted" id="rest" role="status"></span></div>
-      <label class="sheet-item"><input type="checkbox" name="keep"> Conserva la foto nell'app</label>
+      <label class="sheet-item"><input type="checkbox" name="keep" ${PHONE ? 'checked' : ''}> Conserva la foto ${PHONE ? 'su questo iPhone' : 'nell\'app'}</label>
       <p class="error" role="alert"></p>
       <div class="row save-row"><button class="primary">Salva spesa</button><button type="button" class="quiet" data-cancel-scan>Annulla</button></div></form>
     <section class="card receipt-photo"><h2>Foto</h2>${picture(scan.image, 'Scontrino letto')}</section></div>`;
@@ -858,13 +863,13 @@ async function startScan(name, bytes) {
   scanning = true;
   notify('Leggo la foto…');
   try {
-    const { id, words, image } = await api.readReceipt(name, bytes);
-    scan = { id, image, ...readReceipt(words, today()) };
+    const { id, words, found, image } = await api.readReceipt(name, bytes);
+    scan = { id, image, ...(found ?? readReceipt(words, today())) }; // L'iPhone cerca i dati mentre legge.
     notify(scan.cents ? 'Foto letta: controlla i dati' : 'Foto letta, ma manca il totale');
   } finally {
     scanning = false;
   }
-  if (currentRoute()[0] === 'scontrini') await render({ focus: '#amount' });
+  if (currentRoute()[0] === 'scontrini' && !document.querySelector('#menu').hidden) await render({ focus: '#amount' });
   page.scrollTop = 0;
 }
 

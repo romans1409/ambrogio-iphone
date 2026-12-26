@@ -82,6 +82,18 @@ input[type=date], input[type=month] { appearance: none; }
 
 .chip { min-height: 34px; padding: 0 12px; white-space: nowrap; }
 
+/* Scontrini: la foto sta sopra ai campi, così si legge mentre si scrive. */
+.columns:has(> [data-form=receipt]) > .receipt-photo { order: -1; max-height: 38dvh; }
+.receipt-photo { overscroll-behavior: contain; }
+.file-button { justify-content: center; align-self: stretch; }
+.sheet-item { min-width: 0; min-height: 44px; }
+.part { flex-wrap: nowrap; }
+#parts { grid-template-columns: minmax(0, 1fr); }
+.part > .field { flex: 1 1 0; }
+.part select { width: 100%; }
+.part .square { height: 46px; }
+[data-open=photo] { z-index: 1; }
+
 /* Altro */
 .more a { display: flex; flex: 1; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
 .more .badge { color: var(--accent); }

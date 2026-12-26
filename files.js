@@ -1,2 +1,2 @@
-export const VERSION = 'ambrogio-3aebb441663f6a22';
-export const FILES = ["./","cloud.js","db.js","icon.png","index.html","manifest.webmanifest","phone.css","pin.js","secret.js","share.js","sqlite.js","sqlite/sqlite.js","sqlite/sqlite3.wasm","start.js","sync.js","ui/app.js","ui/calc.js","ui/icons.js","ui/receipt.js","ui/recognize.js","ui/style.css","worker.js"];
+export const VERSION = 'ambrogio-a432cdd7b3cec8d8';
+export const FILES = ["./","cloud.js","db.js","icon.png","index.html","manifest.webmanifest","phone.css","photos.js","pin.js","reader.js","secret.js","share.js","sqlite.js","sqlite/sqlite.js","sqlite/sqlite3.wasm","start.js","sync.js","tesseract/ita.traineddata","tesseract/lib.js","tesseract/tesseract-core.wasm","tesseract/tesseract-worker.js","ui/app.js","ui/calc.js","ui/icons.js","ui/receipt.js","ui/recognize.js","ui/style.css","worker.js"];
