@@ -9,7 +9,9 @@ import { findDuplicates, findReceiptTwin, groupRows, readFile, ruleKey, rulesFro
 const { api } = window;
 /** Su iPhone la pagina è la stessa, con iphone/index.html, iphone/start.js e iphone/phone.css. */
 const PHONE = document.documentElement.classList.contains('phone');
-const PHONE_PAGES = ['home', 'aggiungi', 'storico', 'conti', 'impostazioni'];
+/** In basso ci stanno cinque pagine: le altre si aprono da Altro. */
+const PHONE_TABS = ['home', 'aggiungi', 'storico', 'conti', 'altro'];
+const PC_ONLY = ['scontrini', 'importa'];
 const page = document.querySelector('#page');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
@@ -25,10 +27,10 @@ const MENU = [
   { route: 'conti', label: 'Conti', icon: 'card', render: accountsPage },
   { route: 'analisi', label: 'Analisi', icon: 'chart', render: analysisPage },
   { route: 'impostazioni', label: 'Impostazioni', icon: 'settings', render: settings },
-  { route: 'categorie', parent: 'impostazioni', render: categoriesPage },
+  { route: 'categorie', parent: 'impostazioni', label: 'Categorie', icon: 'tag', render: categoriesPage },
   { route: 'importa', parent: 'impostazioni', render: importPage },
-].filter(({ route }) => !PHONE || PHONE_PAGES.includes(route));
-const pageLink = (route, text) => (MENU.some((item) => item.route === route) ? html`<a href="#/${route}">${text}</a>` : '');
+  { route: 'altro', label: 'Altro', icon: 'more', render: morePage },
+].filter(({ route }) => (PHONE ? !PC_ONLY.includes(route) : route !== 'altro'));
 
 const EVERY = [['week-1', 'Ogni settimana'], ['week-2', 'Ogni 2 settimane'], ['month-1', 'Ogni mese'], ['month-2', 'Ogni 2 mesi'],
   ['month-3', 'Ogni 3 mesi'], ['month-6', 'Ogni 6 mesi'], ['month-12', 'Ogni anno']];
@@ -182,7 +184,8 @@ const PICK_ACTIONS = {
   storico: () => [
     ['Copia in', html`data-open="copyMovements"`],
     ['Sposta in', html`data-open="moveMovements"`],
-    ...(PHONE ? [] : [['Rendi ricorrenti', html`data-group="repeatMovements" data-done="Voci ricorrenti create"`], ['Esporta per Excel', html`data-export`]]),
+    ['Rendi ricorrenti', html`data-group="repeatMovements" data-done="Voci ricorrenti create"`],
+    ...(PHONE ? [] : [['Esporta per Excel', html`data-export`]]),
     ['Elimina', html`data-open="removeMovements"`],
   ],
   ricorrenti: (items) => {
@@ -270,7 +273,7 @@ const empty = (text) => html`<div class="empty"><p>${text}</p><a class="primary"
 
 /* ---------- Pagine ---------- */
 
-const homeSwitch = () => PHONE ? '' : html`<div class="segmented" role="group" aria-label="Vista della Home">
+const homeSwitch = () => html`<div class="segmented" role="group" aria-label="Vista della Home">
   ${[['mese', 'Mese'], ['proiezioni', 'Proiezioni']].map(([value, label]) => html`<button data-home="${value}" aria-pressed="${value === state.home}">${label}</button>`)}</div>`;
 
 const percent = (part, whole) => (whole > 0 ? (part / whole).toLocaleString('it-IT', { style: 'percent' }) : '—');
@@ -378,8 +381,8 @@ async function home() {
         <small>${t.rate === null ? 'Nessuna entrata nel mese' : 'Saldo diviso entrate'}</small></div>
     </section>
     ${due.length || risky.length ? html`<div class="columns">
-      ${due.length ? html`<section class="card"><h2>In scadenza</h2>${recurringList(due)}${pageLink('ricorrenti', 'Tutte le ricorrenti')}</section>` : ''}
-      ${risky.length ? html`<section class="card"><h2>Budget a rischio</h2>${budgetList(risky)}${pageLink('budget', 'Tutti i budget')}</section>` : ''}
+      ${due.length ? html`<section class="card"><h2>In scadenza</h2>${recurringList(due)}<a href="#/ricorrenti">Tutte le ricorrenti</a></section>` : ''}
+      ${risky.length ? html`<section class="card"><h2>Budget a rischio</h2>${budgetList(risky)}<a href="#/budget">Tutti i budget</a></section>` : ''}
     </div>` : ''}
     ${movements.length === 0 ? empty(`Nessun movimento a ${monthName(state.month).toLowerCase()}.`) : html`
     <div class="columns">
@@ -443,10 +446,10 @@ async function history() {
   setListed(state.view === 'griglia' ? movements : filtered(movements));
   return html`
     <header class="top"><h1>Storico</h1>${monthPicker()}
-      <div class="row">${selectButton('storico')}${PHONE ? '' : html`<div class="segmented" role="group" aria-label="Vista">
+      <div class="row">${selectButton('storico')}<div class="segmented" role="group" aria-label="Vista">
         <button data-view="griglia" aria-pressed="${state.view === 'griglia'}">Griglia</button>
         <button data-view="elenco" aria-pressed="${state.view === 'elenco'}">Elenco</button>
-      </div>`}</div></header>
+      </div></div></header>
     ${selectionBar('storico')}
     ${state.view === 'griglia' ? grid(movements) : html`
       <div class="row filters">
@@ -501,7 +504,8 @@ function grid(movements) {
       <small>${localDate(iso(day), { weekday: 'short' })}</small>${day}</th>`)}<th scope="col" class="total">Totale</th></tr></thead>
     <tbody>${ofKind('entrata')}${ofKind('spesa')}${sumRow('Totale spese', 'expenses')}${sumRow('Saldo', 'balance')}${ofKind('risparmio')}${sumRow('Disponibile', 'available')}</tbody>
   </table></div>
-  <p class="muted">Importi in euro. ${picked ? 'Un clic su un importo sceglie tutti i movimenti di quella casella; per sceglierne uno solo passa all\'Elenco.'
+  <p class="muted">Importi in euro. ${picked ? `${PHONE ? 'Un tocco' : 'Un clic'} su un importo sceglie tutti i movimenti di quella casella; per sceglierne uno solo passa all'Elenco.`
+    : PHONE ? 'Tocca una casella vuota per aggiungere, un importo per vedere i movimenti e aggiungerne altri. Scorri di lato per gli altri giorni.'
     : 'Doppio clic su una casella vuota per aggiungere; un clic su un importo per vedere i movimenti e aggiungerne altri.'}</p>`;
 }
 
@@ -531,7 +535,7 @@ async function recurringPage() {
   setListed(items);
   const monthly = (kind) => open.filter((r) => r.kind === kind).reduce((sum, r) => sum + (r.cents / r.every) * (r.unit === 'week' ? 52 / 12 : 1), 0);
   return html`
-    <header class="top"><h1>Ricorrenti</h1><div class="row">${selectButton('ricorrenti')}<button class="primary" data-open="recurring">${icon('add')} Nuova voce</button></div></header>
+    <header class="top">${backToMore()}<h1>Ricorrenti</h1><div class="row">${selectButton('ricorrenti')}<button class="primary" data-open="recurring">${icon('add')} Nuova voce</button></div></header>
     ${selectionBar('ricorrenti')}
     ${items.length ? html`<section class="card"><h2>In media ogni mese: ${formatEuro(monthly('entrata'))} di entrate, ${formatEuro(monthly('spesa'))} di spese</h2>
       ${recurringList(open, { actions: true, matched })}</section>
@@ -572,7 +576,7 @@ async function budgetPage() {
   const [set, unset] = [rows.filter((b) => b.budget), rows.filter((b) => !b.budget && !b.archived)];
   const sum = (key) => set.reduce((total, b) => total + b[key], 0);
   return html`
-    <header class="top"><h1>Budget</h1>${monthPicker()}</header>
+    <header class="top">${backToMore()}<h1>Budget</h1>${monthPicker()}</header>
     ${set.length ? html`<div class="tile hero"><h2>Speso nelle categorie con un budget</h2><p>${formatEuro(sum('spent'))}</p><small>su ${formatEuro(sum('budget'))} al mese</small></div>
       <section class="card">${budgetList(set, { actions: true })}</section>`
       : html`<p class="notice">Imposta un tetto mensile: la Home ti avvisa quando arrivi all'80% e le Proiezioni mostrano il saldo che avresti rispettandolo.</p>`}
@@ -588,7 +592,7 @@ async function goalsPage() {
   const [pickGoals, pickSavings] = [picking('obiettivi'), picking('accantonamenti')];
   setListed(pickSavings ? savings : goals);
   return html`
-    <header class="top"><h1>Obiettivi</h1><div class="row">${selectButton('obiettivi', goals)}<button class="primary" data-open="goal">${icon('add')} Nuovo obiettivo</button></div></header>
+    <header class="top">${backToMore()}<h1>Obiettivi</h1><div class="row">${selectButton('obiettivi', goals)}<button class="primary" data-open="goal">${icon('add')} Nuovo obiettivo</button></div></header>
     ${selectionBar('obiettivi')}
     ${open.length ? html`<ul class="accounts">${open.map((g) => html`<li class="card goal">
       <div class="goal-head"><span class="what"><b>${g.name}</b><small>Entro il ${localDate(g.dueDate, { day: 'numeric', month: 'long', year: 'numeric' })}</small></span>
@@ -641,6 +645,18 @@ async function accountsPage() {
       ${picked ? pickBox(a, a.name) : html`<button class="quiet" data-act="archiveAccount" data-id="${a.id}" data-value="false">Riattiva</button>${removeAccountButton(a)}`}</li>`)}</ul></section>` : ''}`;
 }
 
+/** Solo su iPhone: le pagine che non sono nel menù in basso. */
+const backToMore = () => (PHONE ? html`<a class="back" href="#/altro" aria-label="Torna ad Altro" title="Torna ad Altro">${icon('back')}</a>` : '');
+const MORE = [['budget', 'Un tetto alle spese di ogni mese'], ['ricorrenti', 'Affitto, abbonamenti, stipendio'], ['obiettivi', 'Quanto mettere da parte, e per quando'],
+  ['analisi', 'Un anno intero, mese per mese'], ['categorie', 'Nomi, icone, colori e sottocategorie'], ['impostazioni', 'Dispositivi collegati, PIN e aspetto']];
+function morePage() {
+  return html`<header class="top"><h1>Altro</h1></header>
+    <section class="card"><ul class="movements more">${MORE.map(([route, text]) => {
+      const { label, icon: symbol } = MENU.find((item) => item.route === route);
+      return html`<li><a href="#/${route}"><span class="badge">${icon(symbol)}</span><span class="what"><b>${label}</b><small>${text}</small></span>${icon('next')}</a></li>`;
+    })}</ul></section>`;
+}
+
 const backToSettings = () => html`<a class="back" href="#/impostazioni" aria-label="Torna a Impostazioni" title="Torna a Impostazioni">${icon('back')}</a>`;
 
 function categoriesPage() {
@@ -652,7 +668,7 @@ function categoriesPage() {
       ${c.archived ? html`<button class="quiet" data-act="archiveCategory" data-id="${c.id}" data-value="false">Riattiva</button>`
         : html`<button class="square" data-act="archiveCategory" data-id="${c.id}" data-value="true" aria-label="Archivia ${c.name}" title="Archivia">${icon('archive')}</button>`}</span></li>`;
   return html`
-    <header class="top">${backToSettings()}<h1>Categorie</h1><button class="primary" data-open="category">${icon('add')} Nuova categoria</button></header>
+    <header class="top">${PHONE ? backToMore() : backToSettings()}<h1>Categorie</h1><button class="primary" data-open="category">${icon('add')} Nuova categoria</button></header>
     <p class="muted">Archiviare toglie una voce dalle scelte, ma i movimenti già registrati restano.</p>
     ${[['spesa', 'Spese'], ['entrata', 'Entrate'], ['risparmio', 'Risparmi']].map(([kind, label]) => html`
       <section class="card"><h2>${label}</h2><ul class="movements">${categories.filter((c) => c.kind === kind).map(row)}</ul></section>`)}`;
@@ -681,7 +697,7 @@ async function settings() {
   const { theme, dataFile, hasPin, backup, sync } = await api.settings();
   const dayName = (day) => localDate(day, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   return html`
-    <header class="top"><h1>Impostazioni</h1></header>
+    <header class="top">${backToMore()}<h1>Impostazioni</h1></header>
     <section class="card narrow"><h2>Aspetto</h2>
       <div class="segmented" role="group" aria-label="Tema">${[['system', 'Sistema'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(([value, label]) => html`
         <button data-theme="${value}" aria-pressed="${value === theme}">${label}</button>`)}</div></section>
@@ -728,7 +744,7 @@ async function analysisPage() {
   const { year } = state;
   const [movements, previous] = await Promise.all([api.year(year), api.year(year - 1)]);
   const thisYear = Number(today().slice(0, 4));
-  const header = html`<header class="top"><h1>Analisi</h1><div class="month-picker">
+  const header = html`<header class="top">${backToMore()}<h1>Analisi</h1><div class="month-picker">
     <button class="square" data-year="${year - 1}" aria-label="Anno precedente">${icon('previous')}</button><strong aria-live="polite">${year}</strong>
     <button class="square" data-year="${year + 1}" aria-label="Anno successivo">${icon('next')}</button>
     ${year === thisYear ? '' : html`<button class="quiet" data-year="${thisYear}">Anno attuale</button>`}</div></header>`;
@@ -1018,8 +1034,8 @@ const formDialog = (name, title, fields, { id, submit = 'Salva', danger = false 
   <form data-form="${name}" data-id="${id}" novalidate>${fields}<p class="error" role="alert"></p>
     <div class="row"><button class="${danger ? 'danger' : 'primary'}">${submit}</button><button type="button" class="quiet" data-close>Annulla</button></div></form>`);
 
-const moneyField = (name, label, cents, focus = false) => html`<div class="field"><label for="${name}">${label}</label>
-  <input id="${name}" name="${name}" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${cents ? formatPlain(cents) : ''}" ${focus ? 'autofocus' : ''}>${signButton}</div>`;
+const moneyField = (name, label, cents, focus = false, sign = '') => html`<div class="field"><label for="${name}">${label}</label>
+  <input id="${name}" name="${name}" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${cents ? formatPlain(cents) : ''}" ${focus ? 'autofocus' : ''}>${sign}</div>`;
 const dateField = (label, value) => html`<div class="field"><label for="date">${label}</label><input id="date" name="date" type="date" value="${value}"></div>`;
 
 /** Nuovo conto o categoria per le voci scelte. La categoria si può cambiare solo tra voci dello stesso tipo. */
@@ -1102,13 +1118,13 @@ const DIALOGS = {
       <p class="muted">Nasce un secondo conto. Il totale dei due resta ${formatEuro(a.balance)}.</p>
       <div class="row"><div class="field grow"><label for="name">Nome del nuovo conto</label><input id="name" name="name" maxlength="40" autocomplete="off" autofocus></div>
         <div class="field"><label for="type">Tipo</label><select id="type" name="type">${options(Object.entries(ACCOUNT_TYPES).map(([key, [, label]]) => ({ id: key, name: label })), a.type)}</select></div></div>
-      ${moneyField('amount', 'Quanti soldi ha oggi il nuovo conto', 0)}
+      ${moneyField('amount', 'Quanti soldi ha oggi il nuovo conto', 0, false, signButton)}
       <fieldset><legend>Categorie da spostare (facoltative)</legend><div class="checks">${categories.filter((c) => c.kind !== 'risparmio').map((c) => html`<label><input type="checkbox" name="category-${c.id}"> ${c.icon} ${c.name}</label>`)}</div></fieldset>
       <p class="muted">Movimenti e voci ricorrenti di quelle categorie passano al nuovo conto. I trasferimenti restano su ${a.name}.</p>`, { submit: 'Separa' });
   },
   resetAccounts: () => formDialog('resetAccounts', 'Riparti da un saldo nuovo', html`
     <p>Scrivi quanto c'è adesso. I movimenti restano nello Storico, ma nel saldo contano solo quelli nuovi, da oggi in poi.</p>
-    ${chosen().map((a, i) => moneyField(`balance-${a.id}`, `${a.name}: ora segna ${formatEuro(a.balance)}`, 0, i === 0))}`, { submit: 'Resetta' }),
+    ${chosen().map((a, i) => moneyField(`balance-${a.id}`, `${a.name}: ora segna ${formatEuro(a.balance)}`, 0, i === 0, signButton))}`, { submit: 'Resetta' }),
   async photo(id) {
     openDialog(html`<h2>Foto dello scontrino</h2><div class="receipt-photo">${picture(await api.photo(id), 'Scontrino')}</div><div class="row"><button class="quiet" data-close>Chiudi</button></div>`);
   },
@@ -1164,8 +1180,8 @@ const DIALOGS = {
   },
   saving(id) {
     const g = goals.find((item) => item.id === id);
-    formDialog('saving', `Accantona per ${g.name}`, html`<div class="row">${moneyField('amount', 'Importo', 0, true)}${dateField('Data', today())}</div>
-      <p class="muted">Per togliere soldi dall'obiettivo scrivi l'importo con il meno.</p>`, { id, submit: 'Accantona' });
+    formDialog('saving', `Accantona per ${g.name}`, html`<div class="row">${moneyField('amount', 'Importo', 0, true, signButton)}${dateField('Data', today())}</div>
+      <p class="muted">Per togliere soldi dall'obiettivo ${PHONE ? 'premi ±' : 'scrivi l\'importo con il meno'}.</p>`, { id, submit: 'Accantona' });
   },
   account(id) {
     const a = accounts.find((item) => item.id === id);
@@ -1210,7 +1226,7 @@ const DIALOGS = {
       <div class="row"><div class="field grow"><label for="name">Nome</label><input id="name" name="name" maxlength="40" autocomplete="off" value="${c?.name}" autofocus></div>
         <div class="field short"><label for="icon">Icona</label><input id="icon" name="icon" maxlength="16" autocomplete="off" value="${c?.icon ?? '🏷️'}"></div>
         <div class="field short"><label for="color">Colore</label><input id="color" name="color" type="color" value="${c?.color ?? '#257de0'}"></div></div>
-      <p class="muted">Per scegliere un'icona, clicca nel campo e premi ${navigator.platform.startsWith('Mac') ? 'Control + Comando + Spazio' : 'Windows + punto'}.</p>`, { id });
+      <p class="muted">Per scegliere un'icona, ${PHONE ? 'tocca il campo e apri le emoji dalla tastiera' : `clicca nel campo e premi ${navigator.platform.startsWith('Mac') ? 'Control + Comando + Spazio' : 'Windows + punto'}`}.</p>`, { id });
   },
   subcategory(id, { parent }) {
     const c = categories.find((item) => item.id === Number(parent));
@@ -1461,7 +1477,7 @@ async function render({ focus } = {}) {
   const [route, id] = currentRoute();
   const entry = MENU.find((item) => item.route === route) ?? MENU[0];
   document.querySelector('#menu').innerHTML = html`<p class="brand"><span aria-hidden="true">€</span> Ambrogio</p>
-    ${MENU.filter((item) => item.label).map((item) => html`<a href="#/${item.route}" ${item === entry || item.route === entry.parent ? 'aria-current=page' : ''}>
+    ${MENU.filter((item) => (PHONE ? PHONE_TABS.includes(item.route) : item.label && !item.parent)).map((item) => html`<a href="#/${item.route}" ${item === entry || item.route === (PHONE && !PHONE_TABS.includes(entry.route) ? 'altro' : entry.parent) ? 'aria-current=page' : ''}>
       ${icon(item.icon)}${item.label}</a>`)}`;
   let content;
   try {
@@ -1524,13 +1540,15 @@ async function openBubble(cell) {
     <form data-form="movement" novalidate>
       <input type="hidden" name="date" value="${day}"><input type="hidden" name="category" value="${id}">
       <div class="row">
-        <div class="field"><label for="amount">Importo</label><input id="amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" autofocus></div>
+        <div class="field"><label for="amount">Importo</label><input id="amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" autofocus>${signButton}</div>
         <div class="field"><label for="note">Nota (facoltativa)</label><input id="note" name="note" maxlength="200" autocomplete="off"></div>
       </div>
       ${subcategories || account ? html`<div class="row">${subcategories}${account}</div>` : ''}
       <p class="error" role="alert" id="form-error"></p>
       <div class="row"><button class="primary">Aggiungi</button><button type="button" class="quiet" data-close>Annulla</button></div>
-    </form>`, 'bubble');
+    </form>`, PHONE ? '' : 'bubble');
+  cell.closest('td').classList.add('active');
+  if (PHONE) return; // Sullo schermo piccolo è una finestra normale.
 
   const box = cell.getBoundingClientRect();
   const { offsetWidth: width, offsetHeight: height } = dialog;
@@ -1540,7 +1558,6 @@ async function openBubble(cell) {
   const gap = Math.max(12, Math.min(above ? innerHeight - box.top + 10 : box.bottom + 10, innerHeight - height - 12));
   dialog.classList.toggle('above', above);
   dialog.style.cssText = `left:${left}px; ${above ? 'bottom' : 'top'}:${gap}px; --arrow:${center - left}px`;
-  cell.closest('td').classList.add('active');
 }
 
 /** Sceglie o toglie le voci del pulsante o della casella: una riga, oppure tutti i movimenti di una casella della griglia. */
@@ -1714,7 +1731,8 @@ document.addEventListener('toggle', ({ target }) => {
   if (key.startsWith('mese-') && target.open) render().catch(report);
 }, true);
 document.addEventListener('click', (event) => handleClick(event).catch(report));
-document.addEventListener('dblclick', (event) => {
+// Su iPhone basta un tocco: il doppio tocco ingrandisce la pagina.
+document.addEventListener(PHONE ? 'click' : 'dblclick', (event) => {
   const cell = event.target.closest('td[data-day]');
   if (cell) openBubble(cell).catch(report);
 });

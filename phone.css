@@ -14,7 +14,7 @@ nav a[aria-current] { color: var(--accent); }
 nav .icon { width: 22px; height: 22px; }
 
 /* Pagina */
-main { flex: 1; padding: calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); gap: 14px; overscroll-behavior: contain; }
+main { flex: 1; padding: calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); gap: 14px; overscroll-behavior: contain; overflow-x: hidden; }
 body:has(#undo:not(:empty)) main { padding-bottom: 84px; } /* Annulla non deve coprire i pulsanti in fondo. */
 main > * { flex-shrink: 0; }
 .top { gap: 8px 12px; min-height: 44px; }
@@ -22,14 +22,16 @@ main > * { flex-shrink: 0; }
 .top > .month-picker { order: 1; flex-basis: 100%; margin: 0; justify-content: space-between; } /* Accanto al titolo resta Seleziona. */
 .top > .row { margin-left: auto; gap: 8px; }
 .top > .row:has(> .primary) { flex-basis: 100%; }
-.top > .row > .primary { order: -1; flex: 1 1 100%; justify-content: center; }
+.top > .row > .primary { order: -1; flex: 1; justify-content: center; }
+.top > .row:has(> :nth-child(3)) > .primary { flex-basis: 100%; }
+.top > .segmented { margin-left: auto; }
 .columns { gap: 14px; }
 .card { padding: 16px; gap: 14px; }
 
 /* Con le dita servono pulsanti di almeno 44px */
 .primary, .danger, .quiet, .back { min-height: 44px; }
 .quiet { padding: 0 12px; }
-.square { width: 44px; height: 44px; flex: none; }
+.square, .back { width: 44px; height: 44px; flex: none; }
 .segmented { align-self: stretch; }
 .segmented button { flex: 1; min-height: 40px; padding: 0 8px; }
 .pick { width: 24px; height: 24px; }
@@ -58,7 +60,7 @@ input[type=date], input[type=month] { appearance: none; }
 .tiles { grid-template-columns: 1fr 1fr; gap: 10px; }
 .tiles .tile:not(.hero) { padding: 14px 16px; }
 .tiles .tile:last-child { grid-column: 1 / -1; }
-.tile:not(.hero) p { font-size: 20px; }
+.tile:not(.hero) p { font-size: 20px; white-space: normal; overflow-wrap: anywhere; }
 .bars li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
 .bar-track { grid-area: 2 / 1 / auto / span 2; }
 .accounts { grid-template-columns: minmax(0, 1fr); }
@@ -69,6 +71,36 @@ input[type=date], input[type=month] { appearance: none; }
 .movements .actions:has(> a) { position: absolute; inset: 0; }
 .movements .actions > a { width: 100%; height: 100%; }
 .movements .actions > a > .icon, .movements .actions:has(> a) > button { display: none; }
+
+/* Lo stesso per budget e voci ricorrenti: Registra e Imposta restano pulsanti a parte. */
+.movements :is([data-open=budget].square, [data-open=recurring]) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.movements :is([data-open=budget].square, [data-open=recurring]) > .icon { display: none; }
+.movements li:has([data-open=register]) { flex-wrap: wrap; }
+.movements .actions:has(> [data-open=register]) { flex-basis: 100%; justify-content: flex-end; margin-top: -8px; }
+[data-open=register] { z-index: 1; }
+.movements .amount small { display: block; }
+
+.chip { min-height: 34px; padding: 0 12px; white-space: nowrap; }
+
+/* Altro */
+.more a { display: flex; flex: 1; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
+.more .badge { color: var(--accent); }
+.more small { display: block; }
+
+/* Griglia: scorre di lato dentro il suo riquadro, con le categorie sempre in vista. */
+main > .sheet { flex-shrink: 1; min-height: min(340px, 60dvh); overscroll-behavior: contain; }
+th, td { height: 44px; }
+.sheet tr > :first-child { min-width: 0; width: 124px; max-width: 124px; padding: 0 8px 0 12px; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.sheet tr > .total { position: static; }
+td button { height: 40px; }
+
+/* Grafici e tabelle */
+.point, .pair { cursor: pointer; } /* Senza, l'iPhone non mostra il riquadro con i valori al tocco. */
+.tick { left: 58px; }
+.plot { left: 58px; }
+.pair > small { font-size: 10px; }
+.plan tr > :first-child { min-width: 0; padding: 0 10px 0 0; }
+.plan .wide { display: none; }
 
 /* Selezione di più voci */
 .selection { top: -12px; padding: 8px; }
